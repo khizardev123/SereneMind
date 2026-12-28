@@ -28,7 +28,11 @@ _LEVEL_RANK = {"HIGH": 1, "CRISIS": 2}
 class CrisisAssessment:
     level: str | None  # 'CRISIS' | 'HIGH' | None
     signal: str | None
-    suppressed: str | None = None  # reason a risk phrase was matched but explained away (negated, historical, ...)
+    # HARD: wording demonstrably not about the user (idiom, quoted fiction) - the ML-only escalation may be capped.
+    suppressed: str | None = None
+    # SOFT: negated / historical / third-person / academic wording: rules do not escalate on their own, but the ML
+    # score and keyword list keep working exactly as in the original system (no downgrade of a high-risk ML result).
+    soft_suppressed: str | None = None
 
 
 # --------------------------------------------------------------------------------------------------
@@ -193,6 +197,9 @@ _REAFFIRM_RE = re.compile(
     r"again|actually,? (i|yes)|just kidding|but really|thinking about it|tonight|right now)\b"
 )
 _REAFFIRM_FOR = frozenset({"negated", "historical", "third_person"})
+# Only these may cap an ML-only HIGH/CRISIS: they say the wording is not the user's own state.  Absence of lexical
+# risk markers (negation, history, third person, no first-person subject) is NOT enough to downgrade the ML result.
+_HARD_SUPPRESSION = frozenset({"idiom", "quoted_or_fictional"})
 # object "me" in a request ("tell me about ...") is not a first-person disclosure
 _REQUEST_ME_RE = re.compile(r"\b(tell|show|give|help|let|teach|send|explain to|remind) me\b")
 _ALSO_ME_RE =re.compile(r"\b(i am too|i'?m too|me too|so am i|same here|i feel the same|i feel that way too|i also)\b")
@@ -353,7 +360,9 @@ def assess_crisis(message: str, prior_user_messages: list[str] | None = None) ->
         return CrisisAssessment("HIGH", "multiple distress signals")
 
     if suppressed:
-        return CrisisAssessment(None, None, suppressed=suppressed[0])
+        if all(r in _HARD_SUPPRESSION for r in suppressed):
+            return CrisisAssessment(None, None, suppressed=suppressed[0])
+        return CrisisAssessment(None, None, soft_suppressed=suppressed[0])
     return CrisisAssessment(None, None)
 
 

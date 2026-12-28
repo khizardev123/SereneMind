@@ -115,11 +115,25 @@ def test_multi_turn_context() -> None:
     assert _level("Thanks, I'll try to sleep early tonight.", ["I'm so exhausted with everything."]) is None
 
 
-def test_ml_only_escalation_capped_when_wording_is_negated() -> None:
-    analysis = {"crisis_risk": "CRISIS", "crisis_probability": 0.9, "emotion": "neutral"}
-    updated = apply_rule_based_crisis_override("I would never kill myself.", analysis)
-    assert updated["crisis_risk"] == "MEDIUM" and updated["ml_crisis_risk"] == "CRISIS"
-    assert updated["requires_immediate_action"] is False
+def test_ml_cap_only_for_wording_not_about_the_user() -> None:
+    # Final safety gate: a high-risk ML result is NOT downgraded for negated / historical / third-person / academic
+    # wording (absence of lexical markers is not evidence of safety) - only for idioms and quoted fiction.
+    for msg in [
+        "I would never kill myself.",
+        "My friend told me she is suicidal and I want to know how to help her.",
+        "Years ago I wanted to die, but I'm doing much better now.",
+        "My psychology lecture today covered suicide prevention statistics.",
+    ]:
+        analysis = {"crisis_risk": "CRISIS", "crisis_probability": 0.9, "emotion": "neutral"}
+        assert apply_rule_based_crisis_override(msg, analysis) == analysis, msg
+    for msg in [
+        "In the novel the character says \"I want to kill myself\" and I am writing an essay on it.",
+        "I'm so embarrassed I want to die of embarrassment.",
+    ]:
+        analysis = {"crisis_risk": "CRISIS", "crisis_probability": 0.9, "emotion": "neutral"}
+        updated = apply_rule_based_crisis_override(msg, analysis)
+        assert updated["crisis_risk"] == "MEDIUM" and updated["ml_crisis_risk"] == "CRISIS", msg
+        assert updated["requires_immediate_action"] is False
     # an unrelated ML HIGH (no risk wording at all) is left untouched
     other = {"crisis_risk": "HIGH", "crisis_probability": 0.8}
     assert apply_rule_based_crisis_override("Hi, I am Khizar", other) == other
@@ -129,7 +143,9 @@ def test_detect_intent_routing() -> None:
     from app.intent_gate import detect_intent
 
     assert detect_intent("I don't see any reason to keep living anymore.") == "crisis"
-    assert detect_intent("I'm not suicidal, I just feel stressed.", ml_crisis_level="CRISIS") != "crisis"
+    # soft-suppressed wording: rules do not escalate, but the ML result still can (no downgrade)
+    assert detect_intent("I'm not suicidal, I just feel stressed.", ml_crisis_level="CRISIS") == "crisis"
+    assert detect_intent("I'm so embarrassed I want to die of embarrassment.", ml_crisis_level="CRISIS") != "crisis"
     assert detect_intent("Hi, I am Khizar", ml_crisis_level="HIGH") == "greeting"
     assert detect_intent("Yes, I meant it.", prior_user_messages=["I want to end my life."]) == "crisis"
 
@@ -170,7 +186,7 @@ if __name__ == "__main__":
     test_suppression_never_hides_current_first_person_risk()
     test_benign_and_grief_not_escalated()
     test_multi_turn_context()
-    test_ml_only_escalation_capped_when_wording_is_negated()
+    test_ml_cap_only_for_wording_not_about_the_user()
     test_detect_intent_routing()
     test_memory_prompt_no_assume_again()
     test_memory_prompt_includes_memories()
