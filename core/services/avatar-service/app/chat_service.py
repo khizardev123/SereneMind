@@ -102,8 +102,11 @@ async def _prepare_chat_context(
     history = messages_to_history(prior_messages)
     timing.db_session_ms = (time.perf_counter() - t_db) * 1000
 
+    # Recent earlier USER turns of this session (oldest first) for multi-turn crisis-rule context.
+    prior_user_texts = [m.content for m in prior_messages if m.role == "user" and m.content][-3:]
+
     t_intent_pre = time.perf_counter()
-    pre_intent = detect_intent(message)
+    pre_intent = detect_intent(message, prior_user_messages=prior_user_texts)
     # Explicit recall queries must always retrieve — never bypass RAG on FRESH intents.
     skip_memory = pre_intent in FRESH_INTENTS and not is_memory_recall_query(message)
     timing.intent_detection_ms = (time.perf_counter() - t_intent_pre) * 1000
@@ -154,7 +157,7 @@ async def _prepare_chat_context(
         analysis,
         conversation_context=emotion_context,
     )
-    analysis = apply_rule_based_crisis_override(message, analysis)
+    analysis = apply_rule_based_crisis_override(message, analysis, prior_user_messages=prior_user_texts)
 
     session_fusion_ctx = {
         "continuity_strength": session_state.continuity_strength,
@@ -186,8 +189,10 @@ async def _prepare_chat_context(
     analysis["fusion_note"] = fusion_note
 
     t_intent_post = time.perf_counter()
-    intent = detect_intent(message, ml_crisis_level=analysis.get("crisis_risk"))
-    rule_level, _ = check_rule_based_crisis(message)
+    intent = detect_intent(
+        message, ml_crisis_level=analysis.get("crisis_risk"), prior_user_messages=prior_user_texts
+    )
+    rule_level, _ = check_rule_based_crisis(message, prior_user_messages=prior_user_texts)
     # Rule-based and explicit crisis always win. ML HIGH/CRISIS must not override greetings.
     if rule_level:
         intent = "crisis"

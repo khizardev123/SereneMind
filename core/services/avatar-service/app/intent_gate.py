@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from app.crisis_rules import check_rule_based_crisis
+from app.crisis_rules import assess_crisis
 from app.services.memory_retrieval import is_memory_recall_query
 
 Intent = Literal["greeting", "small_talk", "emotional_share", "crisis", "factual", "memory_recall"]
@@ -77,7 +77,11 @@ def is_factual_declarative(message: str) -> bool:
     return any(re.search(pattern, lower, re.IGNORECASE) for pattern in FACTUAL_DECLARATIVE_PATTERNS)
 
 
-def detect_intent(message: str, ml_crisis_level: str | None = None) -> Intent:
+def detect_intent(
+    message: str,
+    ml_crisis_level: str | None = None,
+    prior_user_messages: list[str] | None = None,
+) -> Intent:
     text = message.strip().lower()
     if not text:
         return "small_talk"
@@ -86,16 +90,19 @@ def detect_intent(message: str, ml_crisis_level: str | None = None) -> Intent:
         if re.search(pattern, text, re.IGNORECASE):
             return "greeting"
 
-    rule_level, _ = check_rule_based_crisis(message)
-    if rule_level:
+    assessment = assess_crisis(message, prior_user_messages)
+    if assessment.level:
         return "crisis"
 
-    for kw in CRISIS_KEYWORDS:
-        if kw in text:
+    # Risk wording that the rules explained away (negated / historical / third-person / quoted / idiom)
+    # must not be re-escalated by the bare keyword list or by the ML score alone.
+    if not assessment.suppressed:
+        for kw in CRISIS_KEYWORDS:
+            if kw in text:
+                return "crisis"
+
+        if ml_crisis_level in ("HIGH", "CRISIS"):
             return "crisis"
-
-    if ml_crisis_level in ("HIGH", "CRISIS"):
-        return "crisis"
 
     for kw in EMOTIONAL_KEYWORDS:
         if kw in text:
