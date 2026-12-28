@@ -1,0 +1,98 @@
+# SereneMind root .gitignore — reviewed 2026-12-28 (publication preflight).
+# Defense in depth: staging should be done from the reviewed allowlist, not `git add .`.
+# Nested .gitignore files (webapp/, core/) still apply.
+
+# ---- Secrets / environment (real files are NEVER committed; *.example files are allowed)
+.env
+.env.*
+!.env.example
+*.pem
+*.template
+secrets/
+credentials*.json
+
+# ---- Local databases, runtime data, recordings, audio, logs, temp
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+/core/services/avatar-service/data/
+*.wav
+*.mp3
+*.webm
+*.log
+*.tmp
+tmp/
+smoke_state*
+
+# ---- Dependencies, build output, caches, virtual environments
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+.venv/
+venv/
+env/
+**/venv_windows/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.tsbuildinfo
+next-env.d.ts
+.eslintcache
+
+# ---- Runtime binaries, container images, model storage
+*.tar
+*.tar.gz
+*.zip
+*.rar
+*.whl
+*.gguf
+*.exe
+wheelhouse/
+/Runtimes/
+/ollama/
+
+# ---- Models/datasets pending a publication-rights decision (decision recorded in the private audit notes)
+/core/ml/data/raw/
+*.joblib
+*.pkl
+/core/ml/*.log
+
+# ---- Private recovery / audit / backup material (kept locally, never published)
+/_baseline/
+/tools/backup/
+/BACKUP_*.md
+/MIGRATION_MANIFEST.md
+/DOCUMENTATION_MIGRATION_MAP.md
+/CONTEXT.md
+/OPERATIONS.md
+/RESTORATION_HANDOVER.md
+/REMAINING_VERIFICATION.md
+/VERIFICATION_LOG.md
+/Audit/
+/Backups/
+/Original/
+/Cursor/
+.cursor/
+
+# ---- Environment-specific tooling pending sanitization (hard-coded local paths / infrastructure names)
+/tools/mongo_check/
+/tools/pinecone_setup/
+/tools/smoke_*.ps1
+/tools/test_fallback.ps1
+/tools/web_regression.ps1
+/tools/model_verify/run_docker.ps1
+/tools/model_verify/verify_model.py
+/tools/model_verify/allowlist.proposed.json
+/core/services/avatar-service/scripts/evaluation_m7_report.json
+
+# ---- Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

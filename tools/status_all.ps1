@@ -1,0 +1,11 @@
+<# Read-only status of the SereneMind hybrid runtime. Changes nothing. Run from any PowerShell (non-elevated). #>
+$ErrorActionPreference='Continue'
+function Port($p,$label){ $c=Get-NetTCPConnection -LocalPort $p -State Listen -EA SilentlyContinue; if($c){ $pr=Get-Process -Id $c[0].OwningProcess -EA SilentlyContinue; "{0,-22} port {1}: LISTENING on {2} (pid {3}, {4})" -f $label,$p,$c[0].LocalAddress,$c[0].OwningProcess,$pr.ProcessName } else { "{0,-22} port {1}: not listening" -f $label,$p } }
+function Health($url,$label){ try{ $r=Invoke-RestMethod $url -TimeoutSec 15; "{0,-22} {1} -> OK {2}" -f $label,$url,(($r|ConvertTo-Json -Compress -Depth 2) -replace '"models":\[.*','"models":[...]') }catch{ "{0,-22} {1} -> NOT RESPONDING" -f $label,$url } }
+"== Ports =="; Port 3000 'frontend (Next.js)'; Port 8001 'avatar-service'; Port 8000 'AI relay (Docker)'; Port 11434 'Ollama'
+"== Docker (SereneMind sm-* only) =="; try{ docker ps -a --filter name=sm- --format '{{.Names}} | {{.Status}} | {{.Ports}}'; docker network ls --filter name=sm- --format 'network {{.Name}}'; $n=@(docker ps -q).Count; "(total running containers on this Docker engine: $n - not managed here)" }catch{ "Docker not reachable (Docker Desktop not running?)" }
+"== Health =="; Health 'http://127.0.0.1:8000/health/ready' 'AI service'; Health 'http://127.0.0.1:8001/health/ready' 'avatar-service'; Health 'http://127.0.0.1:11434/api/tags' 'Ollama'
+try{ "{0,-22} http://127.0.0.1:3000/ -> HTTP {1}" -f 'frontend',(Invoke-WebRequest http://127.0.0.1:3000/ -UseBasicParsing -TimeoutSec 60).StatusCode }catch{ "{0,-22} http://127.0.0.1:3000/ -> NOT RESPONDING" -f 'frontend' }
+"== Ollama loaded models (RAM) =="; try{ $m=@((Invoke-RestMethod http://127.0.0.1:11434/api/ps -TimeoutSec 10).models); if($m.Count){ $m | % {"  $($_.name) ($([math]::Round($_.size/1GB,1)) GB)"} } else {"  none loaded"} }catch{"  Ollama not reachable"}
+"== Recorded PIDs (stale after a reboot; the stop scripts verify the command line before stopping) =="; Get-ChildItem E:\SM\Runtimes\logs -Filter *.pids -EA SilentlyContinue | % { "  $($_.Name): $(Get-Content $_.FullName)" }
+"== Host =="; $o=Get-CimInstance Win32_OperatingSystem; "  free RAM: {0:N1} GB of {1:N1} GB" -f ($o.FreePhysicalMemory/1MB),($o.TotalVisibleMemorySize/1MB)
