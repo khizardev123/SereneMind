@@ -66,6 +66,14 @@ FACTUAL_DECLARATIVE_PATTERNS = [
 ]
 
 
+# Possessives / pronouns / time words that point back at what the user already said.
+_PRIOR_CONTEXT_RE = re.compile(
+    r"\b(my|our|mine|her|him|his|she|he|they|them|their|earlier|before|last time|yesterday|"
+    r"told|said|mentioned)\b",
+    re.IGNORECASE,
+)
+
+
 def is_factual_declarative(message: str) -> bool:
     """True when the message reads as a neutral factual/preference statement."""
     text = (message or "").strip()
@@ -111,7 +119,12 @@ def detect_intent(
     if is_memory_recall_query(message):
         return "memory_recall"
 
+    # Proposal B: a question about the user's own / earlier context ("what happened to her?") must keep
+    # history + memory, so the generic "ends with ?" small-talk catch-all does not apply to it.
+    refers_to_context = bool(_PRIOR_CONTEXT_RE.search(text)) and text.endswith("?")
     for pattern in SMALL_TALK_PATTERNS:
+        if pattern == r"\?$" and refers_to_context:
+            continue
         if re.search(pattern, text, re.IGNORECASE):
             return "small_talk"
 

@@ -42,6 +42,7 @@ from app.services.summary_service import (
 from app.services.memory_retrieval import (
     classify_memory_type,
     is_memory_recall_query,
+    is_storable_memory,
     retrieve_memories_for_prompt,
 )
 from app.services.vector_memory import upsert_memory
@@ -127,6 +128,7 @@ async def _prepare_chat_context(
             return {}
 
     rag_timings: dict[str, float] = {}
+    rag_status: dict[str, Any] = {}
 
     def _search_memories() -> list[dict]:
         return retrieve_memories_for_prompt(
@@ -135,6 +137,7 @@ async def _prepare_chat_context(
             session_id=session.id,
             session_user_messages=session_user_messages,
             timings=rag_timings,
+            status=rag_status,
         )
 
     if skip_memory:
@@ -217,19 +220,23 @@ async def _prepare_chat_context(
     )
     timing.save_user_message_ms = (time.perf_counter() - t_save) * 1000
 
-    await asyncio.to_thread(
-        upsert_memory,
-        user_id=user.id,
-        message_id=user_msg.id,
-        text=message,
-        metadata={
-            "session_id": session.id,
-            "emotion": analysis.get("emotion"),
-            "intent": intent,
-            "memory_type": classify_memory_type(message),
-            "timestamp": user_msg.timestamp.isoformat() if user_msg.timestamp else "",
-        },
-    )
+    # Proposal B: questions / recall requests / bare acknowledgements are not facts the user established.
+    if is_storable_memory(message):
+        await asyncio.to_thread(
+            upsert_memory,
+            user_id=user.id,
+            message_id=user_msg.id,
+            text=message,
+            metadata={
+                "session_id": session.id,
+                "emotion": analysis.get("emotion"),
+                "intent": intent,
+                "memory_type": classify_memory_type(message),
+                "timestamp": user_msg.timestamp.isoformat() if user_msg.timestamp else "",
+            },
+        )
+    else:
+        logger.info("[RAG] memory not stored (question / recall request / acknowledgement)")
 
     t_prompt = time.perf_counter()
     prompt_messages = build_prompt_messages(
@@ -240,6 +247,7 @@ async def _prepare_chat_context(
         user_summary=user_summary,
         session_summary=session_summary,
         relevant_memories=relevant_memories,
+        memory_lookup_failed=bool(rag_status.get("failed")),
         fusion_note=fusion_note,
         emotion_trajectory_note=emotion_trajectory_note,
     )

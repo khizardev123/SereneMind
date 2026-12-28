@@ -5,6 +5,7 @@ Stores embedded user messages for semantic retrieval (RAG).
 Supports OpenAI embeddings with Pinecone Inference fallback.
 """
 
+import hashlib
 import logging
 import time
 from typing import Any
@@ -117,6 +118,12 @@ def upsert_memory(
         logger.debug("[RAG] upsert_memory skipped — Pinecone not active")
         return False
 
+    # Deterministic id per (user, normalized text): an identical message re-sent even before the index has
+    # caught up overwrites the SAME record instead of creating another one.
+    memory_id = "mem-" + hashlib.sha1(
+        f"{user_id}|{' '.join(text.lower().split()).strip(' .!?')}".encode("utf-8")
+    ).hexdigest()[:32]
+
     vector = embed_message(text)
     if vector is None:
         logger.warning("[RAG] upsert_memory aborted — no embedding for message_id=%s", message_id)
@@ -127,9 +134,32 @@ def upsert_memory(
         logger.error("[RAG] upsert_memory aborted — index unavailable")
         return False
 
-    meta = _sanitize_metadata({"user_id": user_id, "text": text[:500], **(metadata or {})})
+    # Proposal B: near-duplicate handling (same user only). Existing record is kept; its repeat_count is
+    # incremented so genuinely recurring statements/feelings stay visible without extra vectors.
     try:
-        index.upsert(vectors=[{"id": message_id, "values": vector, "metadata": meta}])
+        dup = index.query(
+            vector=vector, top_k=3, include_metadata=True, filter={"user_id": {"$eq": user_id}},
+        ).get("matches") or []
+        best = max(dup, key=lambda m: m.get("score") or 0, default=None)
+        if best and (best.get("score") or 0) >= settings.RAG_DEDUPE_THRESHOLD:
+            prev = int((best.get("metadata") or {}).get("repeat_count") or 1)
+            index.update(
+                id=best["id"],
+                set_metadata={"repeat_count": prev + 1, "last_seen": (metadata or {}).get("timestamp", "")},
+            )
+            logger.info(
+                "[RAG] duplicate memory skipped | existing=%s | score=%.3f | repeat_count=%d",
+                best["id"], best.get("score") or 0, prev + 1,
+            )
+            return False
+    except Exception as exc:  # dedupe must never block storing
+        logger.warning("[RAG] dedupe check failed, storing normally: %s", exc)
+
+    meta = _sanitize_metadata(
+        {"user_id": user_id, "text": text[:500], "message_id": message_id, "repeat_count": 1, **(metadata or {})}
+    )
+    try:
+        index.upsert(vectors=[{"id": memory_id, "values": vector, "metadata": meta}])
         logger.info(
             "[RAG] Pinecone upsert SUCCESS | id=%s | user=%s | preview=%r",
             message_id,
@@ -149,10 +179,18 @@ def search_relevant_memories(
     timings: dict[str, float] | None = None,
     session_id: str | None = None,
     threshold: float | None = None,
+    status: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    """status['failed']=True marks a lookup that could NOT be performed (distinct from 'searched, found nothing')."""
+
+    def _fail() -> list[dict[str, Any]]:
+        if status is not None:
+            status["failed"] = True
+        return []
+
     if not is_pinecone_configured():
         logger.debug("[RAG] search skipped — Pinecone not active")
-        return []
+        return _fail()
 
     t_embed = time.perf_counter()
     vector = embed_query(query)
@@ -161,12 +199,12 @@ def search_relevant_memories(
 
     if vector is None:
         logger.warning("[RAG] search aborted — no query embedding")
-        return []
+        return _fail()
 
     index = get_or_create_index()
     if index is None:
         logger.error("[RAG] search aborted — index unavailable")
-        return []
+        return _fail()
 
     k = top_k or settings.RAG_TOP_K
     try:
@@ -225,4 +263,4 @@ def search_relevant_memories(
         return memories
     except Exception as exc:
         logger.error("[RAG] search_relevant_memories failed: %s", exc, exc_info=True)
-        return []
+        return _fail()

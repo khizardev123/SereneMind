@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     RAG_CATEGORY_TOP_K: int = 6
     RAG_SESSION_MEMORY_LIMIT: int = 24
     RAG_SIMILARITY_THRESHOLD: float = 0.72
+    # Proposal B: a new message at/above this cosine similarity to an existing memory of the SAME user is a
+    # duplicate (recorded as repeat_count on the existing record) instead of a new vector. Retrieval thresholds untouched.
+    RAG_DEDUPE_THRESHOLD: float = 0.97
     RAG_RECALL_THRESHOLD: float = 0.55
     RAG_FACTUAL_THRESHOLD: float = 0.58
     RAG_PREFERENCE_THRESHOLD: float = 0.58

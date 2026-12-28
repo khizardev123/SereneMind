@@ -44,6 +44,14 @@ RECALL_QUERY_PATTERNS = [
     r"what (uni|university|college|major|course) am i",
     r"what did i say my name",
     r"do you know my name",
+    # Proposal B: questions about something the user told us earlier ("what was my cat called?").
+    r"what('?s| is| was| were| are) (my|our) [\w' ]{1,30}?(called|named|name)\b",
+    r"what('?s| is| was| were) (her|his|their|its) (name|age)\b",
+    r"\bdid i (ever )?(tell|mention|say|share)\b",
+    r"\bhave i (ever )?(told|mentioned|said|shared)\b",
+    r"\bwhat did i (mention|say|share)\b",
+    r"\bremind me (what|who|about)\b",
+    r"\bdo you (still )?(know|recall) (my|our|what i|who i)\b",
 ]
 
 FACTUAL_PATTERNS = [
@@ -122,6 +130,33 @@ def classify_memory_type(text: str) -> MemoryType:
 def is_memory_recall_query(message: str) -> bool:
     lower = message.strip().lower()
     return any(re.search(p, lower) for p in RECALL_QUERY_PATTERNS)
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_TRIVIAL_RE = re.compile(
+    r"^(hi|hello|hey|hiya|thanks|thank you|thx|ok|okay|k|yes|no|yeah|yep|nope|sure|bye|goodbye|cool|great)\W*$"
+)
+
+
+def is_pure_question(text: str) -> bool:
+    """True when EVERY sentence is a question or a recall request (nothing the user asserted).
+
+    A question is not a fact the user established, so it must not be stored as - or shown as - a memory.
+    Mixed text ("My cat is Luna. Do you remember her?") contains an assertion and is NOT pure.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(t) if s.strip()]
+    return bool(sentences) and all(s.endswith("?") or is_memory_recall_query(s) for s in sentences)
+
+
+def is_storable_memory(text: str) -> bool:
+    """Prospective storage gate: skip pure questions/recall requests and bare acknowledgements."""
+    t = (text or "").strip()
+    if not t or is_pure_question(t):
+        return False
+    return not _TRIVIAL_RE.match(t.lower())
 
 
 def _parse_timestamp(meta: dict[str, Any]) -> float:
@@ -222,6 +257,7 @@ def retrieve_memories_for_prompt(
     session_id: str,
     session_user_messages: list[Message],
     timings: dict[str, float] | None = None,
+    status: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Retrieve factual, preference, and emotional memories; rank by similarity + recency.
@@ -244,6 +280,7 @@ def retrieve_memories_for_prompt(
             timings=timings,
             session_id=session_id,
             threshold=threshold,
+            status=status,
         )
     )
 
@@ -265,6 +302,7 @@ def retrieve_memories_for_prompt(
             top_k=settings.RAG_CATEGORY_TOP_K,
             session_id=session_id,
             threshold=cat_threshold,
+            status=status,
         )
         for hit in hits:
             meta = hit.setdefault("metadata", {})
@@ -276,6 +314,15 @@ def retrieve_memories_for_prompt(
     db_limit = settings.RAG_SESSION_MEMORY_LIMIT if is_recall else min(12, settings.RAG_SESSION_MEMORY_LIMIT)
     session_mems = session_user_memories(session_user_messages, limit=db_limit)
     groups.append(session_mems)
+
+    # Proposal B: earlier QUESTIONS (stored before this fix, or in the session DB) are not facts the user
+    # established - never present them as memories.  Read-time filter only; nothing is deleted.
+    def _usable(m: dict[str, Any]) -> bool:
+        t = m.get("text") or ""
+        return not is_pure_question(t) and not _TRIVIAL_RE.match(t.strip().lower())
+
+    groups = [[m for m in g if _usable(m)] for g in groups]
+    session_mems = [m for m in session_mems if _usable(m)]
 
     merged = _merge_memories(*groups)
 
